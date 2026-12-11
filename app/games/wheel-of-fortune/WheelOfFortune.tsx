@@ -28,6 +28,8 @@ export function WheelOfFortune() {
   const [targetWord, setTargetWord] = useState<string>("");
   const [wheelSegments, setWheelSegments] = useState<WheelSegment[]>([]);
   const [isInitialized, setIsInitialized] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [validWords, setValidWords] = useState<Set<string>>(new Set());
 
   // Track used letters to ensure uniqueness
@@ -35,63 +37,55 @@ export function WheelOfFortune() {
 
   // Initialize game data on client side only
   useEffect(() => {
-    const initializeGame = async () => {
-      // Load words in parallel
+    let active = true;
+
+    async function initializeGame() {
       const [allWords, targetWords] = await Promise.all([
         loadAllWords(),
-        loadTargetWords()
+        loadTargetWords(),
       ]);
-
-      if (targetWords.length === 0) {
-        console.error('No target words loaded');
-        return;
-      }
-
-      setValidWords(allWords);
+      if (!active) return;
 
       const puzzleDate = getDailyPuzzleDate();
       const rng = new SeededRandom(`wheel-${puzzleDate}`);
-      
-      // Get daily target word from words_final.txt (5-9 letters)
-      const wordIndex = rng.nextInt(0, targetWords.length);
-      const word = targetWords[wordIndex];
-    
-    // Create wheel segments with unique letters mapped by frequency
-    const segments: WheelSegment[] = [];
-    const used = new Set<string>();
-    
-    // Assign unique letters to segments, maintaining frequency mapping
-    for (let i = 0; i < WHEEL_SEGMENTS.length; i++) {
-      const value = WHEEL_SEGMENTS[i];
-      const letterIndex = Math.floor((i / WHEEL_SEGMENTS.length) * LETTER_FREQUENCY.length);
-      
-      // Find the first available letter from the frequency list that hasn't been used
-      let letter = LETTER_FREQUENCY[letterIndex];
-      let offset = 0;
-      while (used.has(letter) && offset < LETTER_FREQUENCY.length) {
-        offset++;
-        const nextIndex = (letterIndex + offset) % LETTER_FREQUENCY.length;
-        letter = LETTER_FREQUENCY[nextIndex];
+      const word = targetWords[rng.nextInt(0, targetWords.length)];
+      const segments: WheelSegment[] = [];
+      const used = new Set<string>();
+
+      for (let i = 0; i < WHEEL_SEGMENTS.length; i++) {
+        const value = WHEEL_SEGMENTS[i];
+        const letterIndex = Math.floor((i / WHEEL_SEGMENTS.length) * LETTER_FREQUENCY.length);
+        let letter = LETTER_FREQUENCY[letterIndex];
+        let offset = 0;
+        while (used.has(letter) && offset < LETTER_FREQUENCY.length) {
+          offset++;
+          const nextIndex = (letterIndex + offset) % LETTER_FREQUENCY.length;
+          letter = LETTER_FREQUENCY[nextIndex];
+        }
+        used.add(letter);
+        segments.push({ value, letter });
       }
-      
-      used.add(letter);
-      segments.push({ value, letter });
-    }
-    
-    // Then shuffle the segments deterministically
-    for (let i = segments.length - 1; i > 0; i--) {
-      const j = rng.nextInt(0, i + 1);
-      [segments[i], segments[j]] = [segments[j], segments[i]];
-    }
-    
+
+      for (let i = segments.length - 1; i > 0; i--) {
+        const j = rng.nextInt(0, i + 1);
+        [segments[i], segments[j]] = [segments[j], segments[i]];
+      }
+
+      setValidWords(allWords);
       setTargetWord(word);
       setWheelSegments(segments);
       setUsedLetters(new Set());
       setIsInitialized(true);
-    };
+    }
 
-    initializeGame();
-  }, []);
+    initializeGame().catch(error => {
+      if (active) {
+        console.error("Unable to load the word puzzle", error);
+        setLoadFailed(true);
+      }
+    });
+    return () => { active = false; };
+  }, [loadAttempt]);
 
   // Calculate spins based on word length (word length + 2)
   const initialSpins = targetWord.length > 0 ? targetWord.length + 2 : 0;
@@ -476,7 +470,23 @@ export function WheelOfFortune() {
       <div className="max-w-4xl mx-auto">
         <h1 className="text-3xl font-bold mb-6 text-center">Wheel of Fortune</h1>
         <div className="text-center py-8">
-          <p className="text-lg text-gray-600">Loading game...</p>
+          {loadFailed ? (
+            <>
+              <p role="alert" className="text-lg text-gray-600">Unable to load the puzzle.</p>
+              <button
+                type="button"
+                className="mt-4 rounded bg-blue-700 px-4 py-2 text-white"
+                onClick={() => {
+                  setLoadFailed(false);
+                  setLoadAttempt(attempt => attempt + 1);
+                }}
+              >
+                Try again
+              </button>
+            </>
+          ) : (
+            <p className="text-lg text-gray-600">Loading game...</p>
+          )}
         </div>
       </div>
     );
